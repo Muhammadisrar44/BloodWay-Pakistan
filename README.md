@@ -14,7 +14,7 @@ This project was developed by **Muhammad Israr** for the **Data Structures & Alg
 
 ## Screenshots
 
-![Preview 1](assets/preview.png)
-![Preview 2](assets/previeww.png)
-![Preview 3](assets/previewww.png)
-![Preview 4](assets/previewwww.png)
+![Preview 1](assests/preview.png)
+![Preview 2](assests/previeww.png)
+![Preview 3](assests/previewww.png)
+![Preview 4](assests/previewwww.png)
