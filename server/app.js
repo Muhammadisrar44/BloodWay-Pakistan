@@ -6,6 +6,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const WEB_DIR = path.resolve(__dirname, "..", "web");
 const DATA_DIR = path.resolve(__dirname, "..", "data");
 const STATE_FILE = path.join(DATA_DIR, "store.json");
+const ADMIN_KEY = (process.env.ADMIN_KEY || "").trim();
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -45,6 +46,7 @@ function sanitizePhone(value) {
 }
 
 function parseIntInRange(value, min, max) {
+  if (typeof value === "boolean" || value === null || value === "") return null;
   const num = Number(value);
   if (!Number.isInteger(num) || num < min || num > max) return null;
   return num;
@@ -81,6 +83,13 @@ function writeStore(state) {
   fs.renameSync(tmpFile, STATE_FILE);
 }
 
+let storeQueue = Promise.resolve();
+function withStoreLock(fn) {
+  const next = storeQueue.then(() => fn());
+  storeQueue = next.catch(() => {});
+  return next;
+}
+
 function computeEtaMinutes(fromHub, toHub) {
   const a = sanitizeText(fromHub, 80).toLowerCase();
   const b = sanitizeText(toHub, 80).toLowerCase();
@@ -110,24 +119,45 @@ function buildPayload(store) {
   };
 }
 
-function setSecurityHeaders(res, contentType) {
+function setSecurityHeaders(res, contentType, cacheControl = "no-store") {
   res.setHeader("Content-Type", contentType);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader(
+    "Content-Security-Policy",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; connect-src 'self' https:;"
+  );
+  res.setHeader("Cache-Control", cacheControl);
 }
 
 function sendJson(res, statusCode, data) {
-  setSecurityHeaders(res, "application/json; charset=utf-8");
+  setSecurityHeaders(res, "application/json; charset=utf-8", "no-store");
   res.writeHead(statusCode);
   res.end(JSON.stringify(data));
+}
+
+function getClientIp(req) {
+  const forwarded = req.headers["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    const first = forwarded.split(",")[0].trim().slice(0, 64);
+    if (first) return first;
+  }
+  return req.socket.remoteAddress || "unknown";
 }
 
 const ipBuckets = new Map();
 function isRateLimited(ip, limitPerMin = 60) {
   const now = Date.now();
   const windowMs = 60 * 1000;
+
+  if (ipBuckets.size > 2000) {
+    for (const [key, val] of ipBuckets.entries()) {
+      if (now > val.resetAt) ipBuckets.delete(key);
+    }
+  }
+
   const bucket = ipBuckets.get(ip) || { count: 0, resetAt: now + windowMs };
   if (now > bucket.resetAt) {
     bucket.count = 0;
@@ -136,6 +166,12 @@ function isRateLimited(ip, limitPerMin = 60) {
   bucket.count += 1;
   ipBuckets.set(ip, bucket);
   return bucket.count > limitPerMin;
+}
+
+function isAdminAuthorized(req) {
+  if (!ADMIN_KEY) return true;
+  const provided = String(req.headers["x-admin-key"] || "");
+  return provided.length > 0 && provided === ADMIN_KEY;
 }
 
 function readJsonBody(req, maxBytes = 16384) {
@@ -154,7 +190,12 @@ function readJsonBody(req, maxBytes = 16384) {
     req.on("end", () => {
       try {
         const text = Buffer.concat(chunks).toString("utf8");
-        resolve(text ? JSON.parse(text) : {});
+        const parsed = text ? JSON.parse(text) : {};
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          reject(new Error("Invalid JSON"));
+          return;
+        }
+        resolve(parsed);
       } catch (_) {
         reject(new Error("Invalid JSON"));
       }
@@ -164,9 +205,18 @@ function readJsonBody(req, maxBytes = 16384) {
 }
 
 function serveStaticFile(req, res, pathname) {
-  const cleanPath = pathname === "/" ? "/index.html" : pathname;
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch (_) {
+    return sendJson(res, 400, { error: "Bad request" });
+  }
+
+  const cleanPath = decodedPath === "/" ? "/index.html" : decodedPath;
   const resolved = path.resolve(WEB_DIR, `.${cleanPath}`);
-  if (!resolved.startsWith(WEB_DIR + path.sep) && resolved !== path.join(WEB_DIR, "index.html")) {
+  const webRootWithSep = WEB_DIR.endsWith(path.sep) ? WEB_DIR : WEB_DIR + path.sep;
+
+  if (!resolved.startsWith(webRootWithSep) && resolved !== path.join(WEB_DIR, "index.html")) {
     return sendJson(res, 403, { error: "Forbidden" });
   }
 
@@ -176,19 +226,26 @@ function serveStaticFile(req, res, pathname) {
     }
     const ext = path.extname(resolved).toLowerCase();
     const mime = MIME_TYPES[ext] || "application/octet-stream";
-    setSecurityHeaders(res, mime);
+    const cacheRule = ext === ".html" ? "no-cache" : "public, max-age=3600";
+    setSecurityHeaders(res, mime, cacheRule);
     res.writeHead(200);
     fs.createReadStream(resolved).pipe(res);
   });
 }
 
 const server = http.createServer(async (req, res) => {
-  const clientIp = req.socket.remoteAddress || "unknown";
+  const clientIp = getClientIp(req);
   if (isRateLimited(clientIp, req.method === "GET" ? 120 : 45)) {
     return sendJson(res, 429, { error: "Too many requests. Please wait a moment." });
   }
 
-  const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  let urlObj;
+  try {
+    urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  } catch (_) {
+    return sendJson(res, 400, { error: "Invalid request URL." });
+  }
+
   const pathname = urlObj.pathname;
 
   try {
@@ -220,18 +277,22 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Invalid supply details." });
       }
 
-      const store = readStore();
-      const newSupply = {
-        id: `SUP-${Date.now().toString().slice(-5)}`,
-        type,
-        name,
-        quantity,
-        hub,
-        expiryDays
-      };
-      store.supplies.unshift(newSupply);
-      writeStore(store);
-      return sendJson(res, 201, buildPayload(store));
+      const payload = await withStoreLock(() => {
+        const store = readStore();
+        const newSupply = {
+          id: `SUP-${Date.now().toString().slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`,
+          type,
+          name,
+          quantity,
+          hub,
+          expiryDays
+        };
+        store.supplies.unshift(newSupply);
+        writeStore(store);
+        return buildPayload(store);
+      });
+
+      return sendJson(res, 201, payload);
     }
 
     if (pathname === "/api/supplies/quantity" && req.method === "PUT") {
@@ -242,22 +303,33 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Invalid quantity update." });
       }
 
-      const store = readStore();
-      const target = store.supplies.find(s => s.id === id);
-      if (!target) {
+      const result = await withStoreLock(() => {
+        const store = readStore();
+        const target = store.supplies.find(s => s.id === id);
+        if (!target) return null;
+        target.quantity = quantity;
+        writeStore(store);
+        return buildPayload(store);
+      });
+
+      if (!result) {
         return sendJson(res, 404, { error: "Supply not found." });
       }
-      target.quantity = quantity;
-      writeStore(store);
-      return sendJson(res, 200, buildPayload(store));
+      return sendJson(res, 200, result);
     }
 
     if (pathname.startsWith("/api/supplies/") && req.method === "DELETE") {
+      if (!isAdminAuthorized(req)) {
+        return sendJson(res, 401, { error: "Unauthorized" });
+      }
       const id = sanitizeText(decodeURIComponent(pathname.replace("/api/supplies/", "")), 40);
-      const store = readStore();
-      store.supplies = store.supplies.filter(s => s.id !== id);
-      writeStore(store);
-      return sendJson(res, 200, buildPayload(store));
+      const payload = await withStoreLock(() => {
+        const store = readStore();
+        store.supplies = store.supplies.filter(s => s.id !== id);
+        writeStore(store);
+        return buildPayload(store);
+      });
+      return sendJson(res, 200, payload);
     }
 
     if (pathname === "/api/requests" && req.method === "POST") {
@@ -271,56 +343,73 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Invalid dispatch request." });
       }
 
-      const store = readStore();
-      const stockMatch = store.supplies.find(
-        s => String(s.name).toLowerCase() === itemName.toLowerCase() && Number(s.quantity) > 0
-      );
-      const assignedHub = stockMatch ? sanitizeText(stockMatch.hub, 100) : "Nearest Regional Hub";
-      const etaMinutes = computeEtaMinutes(assignedHub, destination);
+      const payload = await withStoreLock(() => {
+        const store = readStore();
+        const stockMatch = store.supplies.find(
+          s => String(s.name).toLowerCase() === itemName.toLowerCase() && Number(s.quantity) > 0
+        );
+        const assignedHub = stockMatch ? sanitizeText(stockMatch.hub, 100) : "Nearest Regional Hub";
+        const etaMinutes = computeEtaMinutes(assignedHub, destination);
 
-      const reqItem = {
-        id: `REQ-${Date.now().toString().slice(-5)}`,
-        itemName,
-        quantity,
-        assignedHub,
-        destination,
-        urgency,
-        etaMinutes,
-        status: "Queued"
-      };
-      store.allRequests.unshift(reqItem);
-      writeStore(store);
-      return sendJson(res, 201, buildPayload(store));
+        const reqItem = {
+          id: `REQ-${Date.now().toString().slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`,
+          itemName,
+          quantity,
+          assignedHub,
+          destination,
+          urgency,
+          etaMinutes,
+          status: "Queued"
+        };
+        store.allRequests.unshift(reqItem);
+        writeStore(store);
+        return buildPayload(store);
+      });
+
+      return sendJson(res, 201, payload);
     }
 
     if (pathname === "/api/dispatch-next" && req.method === "POST") {
-      const store = readStore();
-      const queued = store.allRequests
-        .filter(r => r.status !== "Dispatched")
-        .sort((a, b) => (a.urgency !== b.urgency ? a.urgency - b.urgency : a.etaMinutes - b.etaMinutes));
-
-      if (queued.length > 0) {
-        const topReq = queued[0];
-        topReq.status = "Dispatched";
-        const stock = store.supplies.find(
-          s =>
-            String(s.name).toLowerCase() === String(topReq.itemName).toLowerCase() &&
-            String(s.hub).toLowerCase() === String(topReq.assignedHub).toLowerCase()
-        );
-        if (stock) {
-          stock.quantity = Math.max(0, Number(stock.quantity) - Number(topReq.quantity));
-        }
-        writeStore(store);
+      if (!isAdminAuthorized(req)) {
+        return sendJson(res, 401, { error: "Unauthorized" });
       }
-      return sendJson(res, 200, buildPayload(store));
+      const payload = await withStoreLock(() => {
+        const store = readStore();
+        const queued = store.allRequests
+          .filter(r => r.status !== "Dispatched")
+          .sort((a, b) => (a.urgency !== b.urgency ? a.urgency - b.urgency : a.etaMinutes - b.etaMinutes));
+
+        if (queued.length > 0) {
+          const topReq = queued[0];
+          topReq.status = "Dispatched";
+          const stock = store.supplies.find(
+            s =>
+              String(s.name).toLowerCase() === String(topReq.itemName).toLowerCase() &&
+              String(s.hub).toLowerCase() === String(topReq.assignedHub).toLowerCase()
+          );
+          if (stock) {
+            stock.quantity = Math.max(0, Number(stock.quantity) - Number(topReq.quantity));
+          }
+          writeStore(store);
+        }
+        return buildPayload(store);
+      });
+
+      return sendJson(res, 200, payload);
     }
 
     if (pathname.startsWith("/api/requests/") && req.method === "DELETE") {
+      if (!isAdminAuthorized(req)) {
+        return sendJson(res, 401, { error: "Unauthorized" });
+      }
       const id = sanitizeText(decodeURIComponent(pathname.replace("/api/requests/", "")), 40);
-      const store = readStore();
-      store.allRequests = store.allRequests.filter(r => r.id !== id);
-      writeStore(store);
-      return sendJson(res, 200, buildPayload(store));
+      const payload = await withStoreLock(() => {
+        const store = readStore();
+        store.allRequests = store.allRequests.filter(r => r.id !== id);
+        writeStore(store);
+        return buildPayload(store);
+      });
+      return sendJson(res, 200, payload);
     }
 
     if (pathname === "/api/messages" && req.method === "POST") {
@@ -337,25 +426,35 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Message fields are required." });
       }
 
-      const store = readStore();
-      store.messages.unshift({
-        id: `MSG-${Date.now().toString().slice(-5)}`,
-        senderName,
-        city,
-        contact,
-        category,
-        message
+      const payload = await withStoreLock(() => {
+        const store = readStore();
+        store.messages.unshift({
+          id: `MSG-${Date.now().toString().slice(-5)}-${Math.floor(Math.random() * 90 + 10)}`,
+          senderName,
+          city,
+          contact,
+          category,
+          message
+        });
+        writeStore(store);
+        return buildPayload(store);
       });
-      writeStore(store);
-      return sendJson(res, 201, buildPayload(store));
+
+      return sendJson(res, 201, payload);
     }
 
     if (pathname.startsWith("/api/messages/") && req.method === "DELETE") {
+      if (!isAdminAuthorized(req)) {
+        return sendJson(res, 401, { error: "Unauthorized" });
+      }
       const id = sanitizeText(decodeURIComponent(pathname.replace("/api/messages/", "")), 40);
-      const store = readStore();
-      store.messages = store.messages.filter(m => m.id !== id);
-      writeStore(store);
-      return sendJson(res, 200, buildPayload(store));
+      const payload = await withStoreLock(() => {
+        const store = readStore();
+        store.messages = store.messages.filter(m => m.id !== id);
+        writeStore(store);
+        return buildPayload(store);
+      });
+      return sendJson(res, 200, payload);
     }
 
     return serveStaticFile(req, res, pathname);
