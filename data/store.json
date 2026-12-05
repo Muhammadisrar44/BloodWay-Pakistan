@@ -1,0 +1,38 @@
+{
+  "supplies": [
+    {
+      "id": "SUP-101",
+      "type": "Blood",
+      "name": "O-",
+      "quantity": 8,
+      "hub": "DHQ Teaching Hospital Sahiwal",
+      "expiryDays": 24
+    },
+    {
+      "id": "SUP-102",
+      "type": "Blood",
+      "name": "A+",
+      "quantity": 10,
+      "hub": "Lady Reading Hospital Peshawar",
+      "expiryDays": 21
+    },
+    {
+      "id": "SUP-103",
+      "type": "Medicine",
+      "name": "Epinephrine",
+      "quantity": 14,
+      "hub": "Mayo Hospital Lahore",
+      "expiryDays": 120
+    },
+    {
+      "id": "SUP-104",
+      "type": "Medicine",
+      "name": "Anti-Venom Serum",
+      "quantity": 6,
+      "hub": "DHQ Hospital Khar Bajaur",
+      "expiryDays": 90
+    }
+  ],
+  "allRequests": [],
+  "messages": []
+}

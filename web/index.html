@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BloodWay Pakistan — Blood Bank, Emergency Medicine & Hospital Route by Muhammad Israr</title>
+  <meta
+    name="description"
+    content="BloodWay Pakistan by Muhammad Israr helps patients, families, and hospitals find available blood groups, emergency medicines, blood banks, real hospital phone numbers, and shortest map routes across Pakistan."
+  />
+  <meta
+    name="keywords"
+    content="BloodWay Pakistan, Muhammad Israr, blood bank Pakistan, emergency medicine, hospital route Pakistan, O- blood, DHQ hospital, Sahiwal hospital, Khar Bajaur hospital, Lahore hospital, Karachi hospital, Islamabad hospital"
+  />
+  <meta name="author" content="Muhammad Israr" />
+  <meta name="robots" content="index, follow" />
+
+  <!-- Open Graph / Social Sharing SEO -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="BloodWay Pakistan — Blood, Medicine & Hospital Finder by Muhammad Israr" />
+  <meta
+    property="og:description"
+    content="Find available blood groups, emergency medicines, blood banks, direct hospital contact numbers, and map routes across Pakistan. Built by Muhammad Israr."
+  />
+  <meta property="og:url" content="https://www.muhammadisrar.online/" />
+  <meta property="og:site_name" content="BloodWay Pakistan" />
+
+  <!-- Twitter Card SEO -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="BloodWay Pakistan — Blood, Medicine & Hospital Route" />
+  <meta
+    name="twitter:description"
+    content="Live blood & medicine availability, blood banks, hospital contacts, and route guidance in Pakistan by Muhammad Israr."
+  />
+
+  <!-- Structured Data (JSON-LD) for Search Engines -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "MedicalWebPage",
+      "name": "BloodWay Pakistan — Blood Bank, Emergency Medicine & Hospital Route",
+      "description": "Platform to locate available blood groups, emergency medicines, government hospitals, blood banks, phone numbers, and map routes across Pakistan.",
+      "url": "https://www.muhammadisrar.online/",
+      "author": {
+        "@type": "Person",
+        "name": "Muhammad Israr",
+        "url": "https://www.muhammadisrar.online",
+        "sameAs": [
+          "https://github.com/muhammadisrar44"
+        ]
+      },
+      "areaServed": {
+        "@type": "Country",
+        "name": "Pakistan"
+      },
+      "keywords": [
+        "Muhammad Israr",
+        "BloodWay Pakistan",
+        "Blood Bank",
+        "Emergency Medicine",
+        "Hospitals in Pakistan",
+        "Blood Route"
+      ]
+    }
+  </script>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <svg class="brand-pulse" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+        </svg>
+        <div>
+          <h1 class="brand-name">BloodWay <span class="brand-country">Pakistan</span></h1>
+          <p class="brand-tag">Blood Banks, Emergency Medicines & Hospital Routes · Project by Muhammad Israr</p>
+        </div>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Platform Sections">
+        <button type="button" class="tab-btn active" data-tab="need" onclick="switchMode('need')">1. Need Blood / Medicine</button>
+        <button type="button" class="tab-btn" data-tab="have" onclick="switchMode('have')">2. Add Stock / Donate</button>
+        <button type="button" class="tab-btn" data-tab="ops" onclick="switchMode('ops')">3. Dispatch & Inbox</button>
+      </nav>
+    </div>
+  </header>
+
+  <section class="container stats-bar" aria-label="Platform Summary">
+    <div class="stat-card">
+      <span class="stat-label">Blood Units Ready</span>
+      <strong id="statBlood" class="stat-value">0</strong>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Critical Medicines</span>
+      <strong id="statMed" class="stat-value">0</strong>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Active Requests</span>
+      <strong id="statQueue" class="stat-value">0</strong>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Mapped Facilities</span>
+      <strong id="statHospitals" class="stat-value">0</strong>
+    </div>
+  </section>
+
+  <main class="container main-layout">
+    <!-- Left Column: Interactive Action Panel -->
+    <div class="col-primary">
+
+      <!-- TAB 1: NEED BLOOD OR MEDICINE -->
+      <section id="panel-need" class="panel">
+        <div class="panel-head">
+          <div>
+            <h2>Find Nearest Hospital, Blood Bank or Medicine</h2>
+            <span class="hint">Search blood group or medicine and your hospital — see availability, phone desk, and map route</span>
+          </div>
+        </div>
+
+        <form id="finderForm" class="guided-form">
+          <div class="field-group">
+            <label for="findItem">Step 1: Blood Group or Medicine Needed</label>
+            <input id="findItem" list="itemPresets" placeholder="e.g. O-, AB+, Anti-Venom Serum, Epinephrine" required />
+          </div>
+
+          <div class="field-group">
+            <label for="findDest">Step 2: Your Hospital / Location (or click map pin)</label>
+            <input id="findDest" list="hospitalPresets" placeholder="e.g. DHQ Hospital Khar Bajaur, Sahiwal..." required />
+          </div>
+
+          <div class="two-col">
+            <div class="field-group">
+              <label for="findQty">Units Needed</label>
+              <input id="findQty" type="number" min="1" value="1" required />
+            </div>
+            <div class="field-group">
+              <label for="findUrgency">Emergency Level</label>
+              <select id="findUrgency">
+                <option value="1">Critical (Immediate)</option>
+                <option value="2">Urgent (Within 2 Hours)</option>
+                <option value="3">Normal Transfer</option>
+              </select>
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary full-btn">Show Available Facilities & Route on Map</button>
+        </form>
+
+        <!-- Instant Search Result Card -->
+        <div id="finderResultBox" class="result-card hidden"></div>
+
+        <!-- Direct Hospital / Donor Message & Auto-Response Box -->
+        <div id="directAlertBox" class="alert-card hidden"></div>
+
+        <!-- Live Available Stock Directory -->
+        <div class="sub-section">
+          <div class="panel-head">
+            <h3>Available Blood, Blood Banks & Medicines</h3>
+            <input id="searchInput" class="mini-search" type="text" placeholder="Filter by blood, medicine, hospital..." />
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Type</th>
+                  <th>Available</th>
+                  <th>Facility</th>
+                  <th>Expiry</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="publicStockBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: HAVE STOCK / DONATE -->
+      <section id="panel-have" class="panel hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Add Blood, Blood Bank or Medicine Stock</h2>
+            <span class="hint">Publish live stock or click map to add a hospital, blood bank, or medicine center with phone</span>
+          </div>
+        </div>
+
+        <form id="addSupplyForm" class="guided-form">
+          <div class="two-col">
+            <div class="field-group">
+              <label for="supType">Category</label>
+              <select id="supType">
+                <option value="Blood">Blood / Plasma / Platelets</option>
+                <option value="Medicine">Emergency Medicine</option>
+              </select>
+            </div>
+            <div class="field-group">
+              <label for="supName">Blood Group or Medicine Name</label>
+              <input id="supName" list="itemPresets" placeholder="e.g. O-, B+, Human Insulin" required />
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="supHub">Hospital / Blood Bank / Medicine Center</label>
+            <input id="supHub" list="hospitalPresets" placeholder="Select facility or click map pin" required />
+          </div>
+
+          <div class="two-col">
+            <div class="field-group">
+              <label for="supQty">Available Units / Vials</label>
+              <input id="supQty" type="number" min="1" placeholder="e.g. 5" required />
+            </div>
+            <div class="field-group">
+              <label for="supExpiry">Valid For (Days)</label>
+              <input id="supExpiry" type="number" min="1" value="25" required />
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary full-btn">Publish Stock Live</button>
+        </form>
+
+        <div class="sub-section">
+          <div class="panel-head">
+            <h3>Manage Published Stock</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Item</th>
+                  <th>Qty</th>
+                  <th>Facility</th>
+                  <th>Update / Remove</th>
+                </tr>
+              </thead>
+              <tbody id="suppliesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: DISPATCH CONTROL & INBOX -->
+      <section id="panel-ops" class="panel hidden">
+        <div class="panel-head">
+          <div>
+            <h2>Emergency Priority Dispatch Queue</h2>
+            <span class="hint">Prioritized automatically by urgency & shortest route</span>
+          </div>
+          <button id="dispatchNextBtn" type="button" class="btn btn-primary">Dispatch Next</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Req</th>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Priority</th>
+                <th>ETA</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="requestsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="sub-section">
+          <div class="panel-head">
+            <h3>Direct Facility & Donor Contact Inbox</h3>
+            <span class="hint">Share phone/WhatsApp for urgent blood or medicine coordination</span>
+          </div>
+
+          <form id="inboxForm" class="inbox-form">
+            <div class="inbox-row">
+              <input id="msgSender" type="text" placeholder="Your Name or Hospital" required />
+              <input id="msgCity" type="text" placeholder="City / Facility (e.g. Khar Bajaur, Sahiwal)" required />
+            </div>
+            <div class="inbox-row">
+              <input id="msgContact" type="text" placeholder="Phone / WhatsApp (03XX-XXXXXXX)" required />
+              <select id="msgCategory">
+                <option value="Urgent Need">Urgent Need</option>
+                <option value="Donor Offer">Donor Offer</option>
+                <option value="Hospital Query">Hospital Query</option>
+              </select>
+            </div>
+            <textarea id="msgText" rows="2" placeholder="Write blood group, medicine needed, or donor/stock availability..." required></textarea>
+            <button type="submit" class="btn btn-primary full-btn">Post Message</button>
+          </form>
+
+          <div id="inboxList" class="inbox-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Right Column: Always-Visible Live Pakistan Map -->
+    <div class="col-secondary">
+      <section class="panel map-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Live Pakistan Hospital, Blood Bank & Route Map</h2>
+            <span class="hint">Search any hospital, blood bank, or city — or click map to add a facility & phone</span>
+          </div>
+          <div class="map-controls">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="focusRegion('pakistan')">All Pakistan</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="focusRegion('bajaur')">Bajaur / KP</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="focusRegion('sahiwal')">Sahiwal</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="focusRegion('lahore')">Lahore</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="focusRegion('islamabad')">Islamabad</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="focusRegion('karachi')">Karachi</button>
+          </div>
+        </div>
+
+        <form id="mapSearchForm" class="map-search-bar">
+          <input id="mapSearchInput" list="hospitalPresets" type="text" placeholder="Search hospital, blood bank, or city (e.g. Khar Bajaur, DHQ Sahiwal)..." required />
+          <button type="submit" class="btn btn-primary">Locate</button>
+        </form>
+
+        <div id="pakistanMap" class="real-map"></div>
+        <div id="routeDetails" class="route-details">
+          Search blood, medicine, or a hospital on the left — or click any marker to view phone desk and route.
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <datalist id="itemPresets">
+    <option value="O-"></option>
+    <option value="O+"></option>
+    <option value="A-"></option>
+    <option value="A+"></option>
+    <option value="B-"></option>
+    <option value="B+"></option>
+    <option value="AB-"></option>
+    <option value="AB+"></option>
+    <option value="FFP Plasma"></option>
+    <option value="Platelets Concentrate"></option>
+    <option value="Epinephrine"></option>
+    <option value="Anti-Venom Serum"></option>
+    <option value="Human Insulin"></option>
+    <option value="Heparin"></option>
+    <option value="Tetanus Toxoid"></option>
+    <option value="Human Albumin"></option>
+    <option value="Ceftriaxone"></option>
+    <option value="Normal Saline 0.9%"></option>
+    <option value="Ringer Lactate"></option>
+    <option value="Dexamethasone"></option>
+    <option value="Atropine"></option>
+    <option value="Amiodarone"></option>
+    <option value="Streptokinase"></option>
+    <option value="Tranexamic Acid"></option>
+    <option value="Hydrocortisone"></option>
+    <option value="Diazepam"></option>
+    <option value="Naloxone"></option>
+    <option value="Furosemide"></option>
+    <option value="Omeprazole IV"></option>
+    <option value="Paracetamol IV"></option>
+    <option value="Dopamine"></option>
+    <option value="Norepinephrine"></option>
+    <option value="Magnesium Sulfate"></option>
+    <option value="Vitamin K"></option>
+    <option value="Anti-Rabies Vaccine"></option>
+    <option value="RhoGAM (Anti-D)"></option>
+    <option value="Meropenem"></option>
+    <option value="Vancomycin"></option>
+  </datalist>
+
+  <datalist id="hospitalPresets"></datalist>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-meta">
+        <span><strong>BloodWay Pakistan</strong> · Blood Banks, Emergency Medicines & Hospital Routing</span>
+        <span class="safety-note">In life-threatening emergencies, always call <strong>1122</strong> or verify directly with the facility desk.</span>
+      </div>
+      <span class="author-links">
+        Created by <strong>Muhammad Israr</strong> ·
+        <a href="https://www.muhammadisrar.online" target="_blank" rel="noopener noreferrer">muhammadisrar.online</a> ·
+        <a href="https://github.com/muhammadisrar44" target="_blank" rel="noopener noreferrer">github.com/muhammadisrar44</a>
+      </span>
+    </div>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="app.js"></script>
+</body>
+</html>
